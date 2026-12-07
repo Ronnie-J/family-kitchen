@@ -9,4 +9,5 @@ services:
     environment:
       - NODE_ENV=production
       - DATA_DIR=/data
+      - KITCHEN_DASHBOARD_TOKEN=${KITCHEN_DASHBOARD_TOKEN:-dev-token}
     restart: no

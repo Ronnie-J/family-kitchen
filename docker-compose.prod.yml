@@ -9,6 +9,9 @@ services:
     environment:
       NODE_ENV: production
       DATA_DIR: /data
+      # Token for the kitchen wall dashboard (/api/external/*). Set in Portainer; the same value as
+      # FAMILYKITCHEN_API_TOKEN in kitchen-dashboard.
+      KITCHEN_DASHBOARD_TOKEN: ${KITCHEN_DASHBOARD_TOKEN}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/settings"]

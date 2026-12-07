@@ -4,19 +4,17 @@ import { useState, useEffect } from 'react'
 import { Plus, RefreshCw, Send, Trash2, Check, X } from 'lucide-react'
 import type { ShoppingItem } from '@/lib/db'
 
-function getWeekStart() {
-  const d = new Date()
-  const day = d.getDay()
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1)
-  d.setDate(diff)
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const date = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${date}`
+/** ISO week number of a Monday (YYYY-MM-DD): the week of its Thursday, counted from 1 January of that year. */
+function weekNumber(weekStart: string) {
+  const [y, m, d] = weekStart.split('-').map(Number)
+  const thursday = Date.UTC(y, m - 1, d + 3)
+  const jan1 = Date.UTC(new Date(thursday).getUTCFullYear(), 0, 1)
+  return Math.floor((thursday - jan1) / 86400000 / 7) + 1
 }
 
 export default function ShoppingPage() {
-  const [weekStart] = useState(getWeekStart)
+  // The server decides the week (from Saturday: the coming week, since the family shops at the weekend)
+  const [weekStart, setWeekStart] = useState<string | null>(null)
   const [items, setItems] = useState<ShoppingItem[]>([])
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
@@ -28,20 +26,21 @@ export default function ShoppingPage() {
 
   const load = async () => {
     setLoading(true)
-    const res = await fetch(`/api/shopping?week=${weekStart}`)
+    const res = await fetch('/api/shopping')
     const data = await res.json()
     setItems(data.items)
+    setWeekStart(data.week_start)
     setLoading(false)
   }
 
-  useEffect(() => { load() }, [weekStart])
+  useEffect(() => { load() }, [])
 
   const generate = async () => {
     setGenerating(true)
     const res = await fetch('/api/shopping', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ week_start: weekStart, action: 'generate' }),
+      body: JSON.stringify({ action: 'generate' }),
     })
     const data = await res.json()
     setGenerating(false)
@@ -53,7 +52,7 @@ export default function ShoppingPage() {
     await fetch('/api/shopping', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newItem.trim(), quantity: newQty.trim() || null, week_start: weekStart }),
+      body: JSON.stringify({ name: newItem.trim(), quantity: newQty.trim() || null }),
     })
     setNewItem('')
     setNewQty('')
@@ -92,7 +91,10 @@ export default function ShoppingPage() {
   return (
     <div className="max-w-2xl mx-auto px-4 py-6">
       <div className="flex items-center justify-between mb-4">
-        <h1 className="text-2xl font-bold text-stone-800">Indkøb</h1>
+        <div>
+          <h1 className="text-2xl font-bold text-stone-800">Indkøb</h1>
+          {weekStart && <p className="text-xs text-stone-400">Madplanens varer: uge {weekNumber(weekStart)}</p>}
+        </div>
         <div className="flex gap-2">
           <button
             onClick={generate}

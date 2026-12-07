@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3'
 import path from 'path'
 import fs from 'fs'
+import { seedShoppingCatalog } from './shoppingCatalog'
 
 const DATA_DIR = process.env.DATA_DIR || path.join(process.cwd(), 'data')
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true })
@@ -126,6 +127,12 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE weekly_plan ADD COLUMN is_leftover INTEGER DEFAULT 0`) } catch { /* exists */ }
   try { db.exec(`ALTER TABLE weekly_plan ADD COLUMN meal_recipe TEXT`) } catch { /* exists */ }
   try { db.exec(`ALTER TABLE meals ADD COLUMN recipe TEXT DEFAULT '[]'`) } catch { /* exists */ }
+  // Shopping: 'plan' = generated from the week plan (belongs to the week), 'manual' = added by hand (no week,
+  // stays until checked off). Existing rows become 'plan'.
+  try { db.exec(`ALTER TABLE shopping_items ADD COLUMN source TEXT NOT NULL DEFAULT 'plan'`) } catch { /* exists */ }
+  try { db.exec(`ALTER TABLE shopping_items ADD COLUMN category TEXT`) } catch { /* exists */ }
+  try { db.exec(`ALTER TABLE shopping_items ADD COLUMN checked_at TEXT`) } catch { /* exists */ }
+  seedShoppingCatalog(db)
 }
 
 export type InventoryItem = {
@@ -183,6 +190,12 @@ export type ShoppingItem = {
   is_checked: number
   is_permanent: number
   added_at: string
+  /** 'plan' (from the week plan) or 'manual' (added by hand). */
+  source: string
+  /** Catalogue category id (see shoppingCatalog.ts), or null. */
+  category: string | null
+  /** When it was checked off (local time), or null. */
+  checked_at: string | null
 }
 
 export type MealHistory = {

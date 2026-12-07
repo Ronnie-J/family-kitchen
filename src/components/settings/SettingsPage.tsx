@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { Save, Send, Eye, EyeOff, Check, ChevronDown, ChevronUp, Trash2 } from 'lucide-react'
+import { SHOPPING_CATEGORIES, catalogKey } from '@/lib/shoppingCatalog'
 
 type Settings = Record<string, string>
 
@@ -312,6 +313,27 @@ export default function SettingsPage() {
               className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300 resize-none"
             />
             <p className="text-xs text-stone-400 mt-1">Disse varer tilføjes automatisk til ugentlige indkøbslister</p>
+          </div>
+        </section>
+
+        {/* Catalogue for the kitchen wall dashboard */}
+        <section className="bg-white rounded-2xl border border-stone-100 p-5">
+          <h2 className="font-semibold text-stone-800 mb-1">🧺 Varekatalog (vægskærmen)</h2>
+          <p className="text-xs text-stone-400 mb-4">
+            Varer I plejer at købe. På vægskærmen i køkkenet trykker man på en kategori og derefter en vare for at sætte den på indkøbslisten.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {SHOPPING_CATEGORIES.map(c => (
+              <div key={c.id}>
+                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">{c.name} (én per linje)</label>
+                <textarea
+                  value={settings[catalogKey(c.id)] ?? ''}
+                  onChange={e => set(catalogKey(c.id), e.target.value)}
+                  rows={4}
+                  className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300 resize-y"
+                />
+              </div>
+            ))}
           </div>
         </section>
 

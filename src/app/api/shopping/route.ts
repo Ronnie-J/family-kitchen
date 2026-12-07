@@ -1,24 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { getWeekStart } from '@/lib/telegram'
+import { addManualItem, getSettingItems, getShoppingItems, getShoppingWeekStart } from '@/lib/shoppingList'
 
 export async function GET(req: NextRequest) {
   const db = getDb()
-  const week = req.nextUrl.searchParams.get('week') || getWeekStart()
+  const week = req.nextUrl.searchParams.get('week') || getShoppingWeekStart()
 
-  const items = db.prepare(`
-    SELECT * FROM shopping_items
-    WHERE week_start = ? OR is_permanent = 1
-    ORDER BY is_permanent DESC, is_checked ASC, name ASC
-  `).all(week) as { id: number; name: string; is_permanent: number; is_checked: number; quantity: string | null; week_start: string | null }[]
-
-  const permanentSetting = (db.prepare('SELECT value FROM settings WHERE key = ?').get('permanent_shopping_items') as { value: string } | undefined)?.value ?? ''
-  const existingNames = new Set(items.map(i => i.name.toLowerCase()))
-  const settingItems = permanentSetting
-    .split('\n')
-    .map(s => s.trim())
-    .filter(s => s && !existingNames.has(s.toLowerCase()))
-    .map((s, idx) => ({ id: -(idx + 1), name: s, quantity: null, week_start: null, is_permanent: 1, is_checked: 0 }))
+  const items = getShoppingItems(db, week)
+  const settingItems = getSettingItems(db, items)
 
   return NextResponse.json({ week_start: week, items: [...settingItems, ...items] })
 }
@@ -26,16 +15,20 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const db = getDb()
   const body = await req.json()
-  const { name, quantity, week_start, is_permanent = false } = body
+  const { name, quantity, is_permanent = false } = body
 
   if (!name?.trim()) return NextResponse.json({ error: 'Navn er påkrævet' }, { status: 400 })
 
-  const result = db.prepare(`
-    INSERT INTO shopping_items (name, quantity, week_start, is_permanent)
-    VALUES (?, ?, ?, ?)
-  `).run(name.trim(), quantity || null, is_permanent ? null : (week_start || getWeekStart()), is_permanent ? 1 : 0)
+  if (is_permanent) {
+    const result = db.prepare(`
+      INSERT INTO shopping_items (name, quantity, week_start, is_permanent, source) VALUES (?, ?, NULL, 1, 'manual')
+    `).run(name.trim(), quantity || null)
+    return NextResponse.json(db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(result.lastInsertRowid), { status: 201 })
+  }
 
-  return NextResponse.json(db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(result.lastInsertRowid), { status: 201 })
+  // Added by hand: belongs to no week and stays until checked off.
+  const { item, created } = addManualItem(db, name.trim(), quantity || null, null)
+  return NextResponse.json(item, { status: created ? 201 : 200 })
 }
 
 export async function PUT(req: NextRequest) {
@@ -43,7 +36,7 @@ export async function PUT(req: NextRequest) {
   const body = await req.json()
   const { week_start, action } = body
 
-  const week = week_start || getWeekStart()
+  const week = week_start || getShoppingWeekStart()
 
   if (action === 'generate') {
     const plan = db.prepare(`
@@ -56,7 +49,8 @@ export async function PUT(req: NextRequest) {
     `).all() as { name: string }[]
     const inventoryNames = inventory.map(i => i.name.toLowerCase())
 
-    db.prepare(`DELETE FROM shopping_items WHERE week_start = ? AND is_permanent = 0`).run(week)
+    // Only the plan's own items are replaced; items added by hand are kept.
+    db.prepare(`DELETE FROM shopping_items WHERE week_start = ? AND is_permanent = 0 AND source = 'plan'`).run(week)
 
     const addedIngredients = new Set<string>()
     for (const entry of plan) {
@@ -67,7 +61,7 @@ export async function PUT(req: NextRequest) {
           const alreadyInStock = inventoryNames.some(n => ingLower.includes(n) || n.includes(ingLower.split(' ')[0]))
           if (!alreadyInStock && !addedIngredients.has(ingLower)) {
             addedIngredients.add(ingLower)
-            db.prepare(`INSERT INTO shopping_items (name, week_start) VALUES (?, ?)`).run(ing, week)
+            db.prepare(`INSERT INTO shopping_items (name, week_start, source) VALUES (?, ?, 'plan')`).run(ing, week)
           }
         }
       } catch { /* skip */ }

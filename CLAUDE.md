@@ -67,6 +67,12 @@ db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid
 
 **PATCH vs POST for plan updates:** Use PATCH `/api/plan` when only updating `status` — POST is a full upsert and will overwrite meal name and other fields with null if they are not included.
 
+**Shopping list sources:** `shopping_items.source` is `plan` (generated from the week plan, belongs to `week_start`; "Fra plan" replaces only these) or `manual` (added by hand, `week_start` NULL, stays on the list until checked off; checked manual items stay visible for 6 hours, then disappear). `checked_at` is set when an item is checked. The shopping week is decided by the server (`getShoppingWeekStart`): Monday-Friday the current week, from Saturday the coming week (the family shops at the weekend for the week ahead, and makes that week's meal plan then). List logic lives in `src/lib/shoppingList.ts`; adding by hand reuses an existing unchecked item with the same name (Danish-aware comparison).
+
+**Shopping catalogue:** usual items per category for the kitchen wall dashboard, stored as settings `shopping_catalog_<id>` (newline-separated) and edited under Settings. Category ids are stable (the dashboard draws an icon per id): see `src/lib/shoppingCatalog.ts`.
+
+**External API (kitchen wall dashboard):** `/api/external/*` requires `Authorization: Bearer $KITCHEN_DASHBOARD_TOKEN` (closed if the env var is unset). The app's own UI has no login and keeps using `/api/shopping`. Endpoints: `GET /api/external/shopping` (unchecked items + catalogue), `POST /api/external/shopping` `{ name, category? }`, `DELETE /api/external/shopping/{id}` (not permanent items).
+
 **Permanent shopping items:** The `permanent_shopping_items` setting stores a newline-separated list. These are merged dynamically in the shopping GET route and in `telegram.ts` — they are not stored in `shopping_items`.
 
 ## Business rules

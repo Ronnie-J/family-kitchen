@@ -8,7 +8,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   const { is_checked, name, quantity } = body
 
   if (is_checked !== undefined) {
-    db.prepare('UPDATE shopping_items SET is_checked = ? WHERE id = ?').run(is_checked ? 1 : 0, id)
+    db.prepare(`UPDATE shopping_items SET is_checked = ?, checked_at = CASE WHEN ? THEN datetime('now', 'localtime') ELSE NULL END WHERE id = ?`)
+      .run(is_checked ? 1 : 0, is_checked ? 1 : 0, id)
   } else {
     db.prepare('UPDATE shopping_items SET name = ?, quantity = ? WHERE id = ?').run(name, quantity || null, id)
   }
