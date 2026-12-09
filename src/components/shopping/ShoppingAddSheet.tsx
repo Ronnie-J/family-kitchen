@@ -94,7 +94,7 @@ export default function ShoppingAddSheet({
   const matches = suggestions(catalog, typed)
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-end md:items-center justify-center md:p-4 safe-top" onClick={onClose}>
+    <div className="fixed inset-0 bg-black/50 z-[60] flex items-end md:items-center justify-center md:p-4 safe-top" onClick={onClose}>
       <div
         className="bg-white w-full md:max-w-lg rounded-t-2xl md:rounded-2xl flex flex-col h-[85dvh] md:h-[80vh] overflow-hidden"
         onClick={e => e.stopPropagation()}
