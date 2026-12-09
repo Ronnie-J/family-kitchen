@@ -14,3 +14,21 @@ body {
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Modal overlays: keep at least p-4 but never sit under the status bar / home indicator */
+.safe-overlay {
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* Room for the fixed mobile bottom nav plus the home indicator */
+.pb-nav {
+  padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 768px) {
+  .pb-nav { padding-bottom: 0; }
+}
