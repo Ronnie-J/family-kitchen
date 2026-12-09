@@ -1,8 +1,10 @@
 'use client'
 
+import { useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Package, CalendarDays, ShoppingCart, Clock, Settings, BarChart2 } from 'lucide-react'
+import PullToRefresh from './PullToRefresh'
 
 const NAV = [
   { href: '/lager', label: 'Lager', icon: Package },
@@ -15,9 +17,10 @@ const NAV = [
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const path = usePathname()
+  const mainRef = useRef<HTMLElement>(null)
 
   return (
-    <div className="flex h-screen overflow-hidden bg-stone-50 safe-top">
+    <div className="flex h-screen h-[100dvh] overflow-hidden bg-stone-50 safe-top">
       {/* Desktop sidebar */}
       <aside className="hidden md:flex flex-col w-56 bg-white border-r border-stone-200 shrink-0">
         <div className="p-5 border-b border-stone-100">
@@ -60,7 +63,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main content */}
-      <main className="flex-1 overflow-y-auto pb-nav">
+      <main ref={mainRef} className="flex-1 overflow-y-auto pb-nav">
+        <PullToRefresh scrollRef={mainRef} />
         {children}
       </main>
 

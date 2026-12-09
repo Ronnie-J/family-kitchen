@@ -32,3 +32,10 @@ body {
 @media (min-width: 768px) {
   .pb-nav { padding-bottom: 0; }
 }
+
+/* iOS Safari zooms in on focus when a form field's font is under 16px; keep them at 16px on phones */
+@media (max-width: 767px) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}

@@ -1,8 +1,9 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Plus, RefreshCw, Send, Trash2, Check, X } from 'lucide-react'
+import { Plus, RefreshCw, Send, Trash2, Check } from 'lucide-react'
 import type { ShoppingItem } from '@/lib/db'
+import ShoppingAddSheet, { type CatalogCategory, type ShopPick } from './ShoppingAddSheet'
 
 /** ISO week number of a Monday (YYYY-MM-DD): the week of its Thursday, counted from 1 January of that year. */
 function weekNumber(weekStart: string) {
@@ -19,8 +20,7 @@ export default function ShoppingPage() {
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [sending, setSending] = useState(false)
-  const [newItem, setNewItem] = useState('')
-  const [newQty, setNewQty] = useState('')
+  const [catalog, setCatalog] = useState<CatalogCategory[]>([])
   const [showAdd, setShowAdd] = useState(false)
   const [sendResult, setSendResult] = useState<string | null>(null)
 
@@ -30,6 +30,7 @@ export default function ShoppingPage() {
     const data = await res.json()
     setItems(data.items)
     setWeekStart(data.week_start)
+    setCatalog(data.catalog ?? [])
     setLoading(false)
   }
 
@@ -47,15 +48,12 @@ export default function ShoppingPage() {
     load()
   }
 
-  const addItem = async () => {
-    if (!newItem.trim()) return
-    await fetch('/api/shopping', {
+  const addItems = async (picks: ShopPick[]) => {
+    await Promise.all(picks.map(p => fetch('/api/shopping', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: newItem.trim(), quantity: newQty.trim() || null }),
-    })
-    setNewItem('')
-    setNewQty('')
+      body: JSON.stringify({ name: p.name, category: p.category }),
+    })))
     setShowAdd(false)
     load()
   }
@@ -183,45 +181,13 @@ export default function ShoppingPage() {
         </button>
       </div>
 
-      {/* Add modal */}
       {showAdd && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-end md:items-center justify-center p-4 safe-overlay">
-          <div className="bg-white rounded-2xl w-full max-w-sm">
-            <div className="flex items-center justify-between p-4 border-b border-stone-100">
-              <h2 className="font-bold text-stone-800">Tilføj vare</h2>
-              <button onClick={() => setShowAdd(false)} className="p-1.5 hover:bg-stone-100 rounded-lg"><X size={18} /></button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Vare *</label>
-                <input
-                  value={newItem}
-                  onChange={e => setNewItem(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && addItem()}
-                  placeholder="fx Tomater"
-                  autoFocus
-                  className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Mængde</label>
-                <input
-                  value={newQty}
-                  onChange={e => setNewQty(e.target.value)}
-                  placeholder="fx 500g, 1 bakke"
-                  className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300"
-                />
-              </div>
-              <button
-                onClick={addItem}
-                disabled={!newItem.trim()}
-                className="w-full bg-orange-500 text-white py-3 rounded-xl font-semibold text-sm hover:bg-orange-600 disabled:opacity-40"
-              >
-                Tilføj
-              </button>
-            </div>
-          </div>
-        </div>
+        <ShoppingAddSheet
+          catalog={catalog}
+          onList={new Set(items.filter(i => !i.is_checked).map(i => i.name.trim().toLocaleLowerCase('da')))}
+          onClose={() => setShowAdd(false)}
+          onSubmit={addItems}
+        />
       )}
     </div>
   )

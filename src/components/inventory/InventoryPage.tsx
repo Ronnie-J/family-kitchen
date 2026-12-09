@@ -221,7 +221,7 @@ export default function InventoryPage() {
       {/* Add/Edit Modal */}
       {showAdd && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-end md:items-center justify-center p-4 safe-overlay">
-          <div className="bg-white rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between p-4 border-b border-stone-100">
               <h2 className="font-bold text-stone-800">{editItem ? 'Rediger vare' : 'Tilføj vare'}</h2>
               <button onClick={() => setShowAdd(false)} className="p-1.5 hover:bg-stone-100 rounded-lg">
