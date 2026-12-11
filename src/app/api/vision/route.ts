@@ -1,61 +1,50 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getDb } from '@/lib/db'
-import { Mistral } from '@mistralai/mistralai'
+import { AiError, askClaudeJson } from '@/lib/ai'
+
+const SUPPORTED = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const
+const MAX_BYTES = 5 * 1024 * 1024
+
+const CATEGORIES = ['kød', 'fisk', 'grønt', 'mejeri', 'desserter', 'andet']
+
+const VISION_SCHEMA = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    category: { type: 'string', enum: CATEGORIES },
+  },
+  required: ['name', 'category'],
+  additionalProperties: false,
+}
 
 export async function POST(req: NextRequest) {
-  const db = getDb()
-  const getS = (key: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? ''
-
-  const apiKey = getS('mistral_api_key')
-  if (!apiKey) return NextResponse.json({ error: 'Mistral API-nøgle mangler i indstillinger' }, { status: 400 })
-
   const formData = await req.formData()
   const file = formData.get('image') as File | null
   if (!file) return NextResponse.json({ error: 'Ingen billed-data modtaget' }, { status: 400 })
 
-  const arrayBuffer = await file.arrayBuffer()
-  const base64 = Buffer.from(arrayBuffer).toString('base64')
-  const mimeType = file.type || 'image/jpeg'
+  const mediaType = (file.type || 'image/jpeg') as typeof SUPPORTED[number]
+  if (!SUPPORTED.includes(mediaType)) {
+    return NextResponse.json({ error: 'Billedformatet understøttes ikke. Brug JPEG eller PNG.' }, { status: 415 })
+  }
+  if (file.size > MAX_BYTES) {
+    return NextResponse.json({ error: 'Billedet er for stort (maks 5 MB).' }, { status: 413 })
+  }
+
+  const base64 = Buffer.from(await file.arrayBuffer()).toString('base64')
+  const prompt = `Identificer madvareproduktet på billedet. Giv produktets navn på dansk og vælg den kategori, der passer bedst (${CATEGORIES.join(', ')}). Hvis du ikke kan identificere produktet sikkert, så gæt ud fra hvad du ser.`
 
   try {
-    const client = new Mistral({ apiKey })
-    const visionPrompt = `Identificer dette madvareprodukt på billedet. Returnér KUN et JSON-objekt med disse felter:\n{"name": "Produktets navn på dansk", "category": "én af: kød, fisk, grønt, mejeri, desserter, andet"}\nHvis du ikke kan identificere produktet, gæt baseret på hvad du ser.`
-    db.prepare(`INSERT INTO ai_logs (type, model, prompt) VALUES (?, ?, ?)`).run('vision', 'pixtral-12b-2409', `[Billedanalyse – base64 billede]\n\n${visionPrompt}`)
-
-    const response = await client.chat.complete({
-      model: 'pixtral-12b-2409',
-      messages: [{
-        role: 'user',
-        content: [
-          {
-            type: 'image_url',
-            imageUrl: { url: `data:${mimeType};base64,${base64}` },
-          },
-          {
-            type: 'text',
-            text: `Identificer dette madvareprodukt på billedet. Returnér KUN et JSON-objekt med disse felter:
-{
-  "name": "Produktets navn på dansk",
-  "category": "én af: kød, fisk, grønt, mejeri, desserter, andet"
-}
-Hvis du ikke kan identificere produktet, gæt baseret på hvad du ser.`,
-          },
-        ],
-      }],
+    const result = await askClaudeJson<{ name: string; category: string }>({
+      type: 'vision',
+      system: 'Du identificerer madvarer ud fra billeder for en dansk families lagerliste. Svar på dansk.',
+      prompt,
+      schema: VISION_SCHEMA,
+      effort: 'low',
+      image: { mediaType, base64 },
+      logPrompt: `[Billedanalyse – base64 billede]\n\n${prompt}`,
     })
-
-    const text = (response.choices?.[0]?.message?.content as string) ?? ''
-    db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid()`).run(text.slice(0, 300))
-
-    const jsonMatch = text.match(/\{[\s\S]*\}/)
-    if (!jsonMatch) return NextResponse.json({ error: 'Kunne ikke genkende produkt' }, { status: 422 })
-
-    return NextResponse.json(JSON.parse(jsonMatch[0]))
+    return NextResponse.json(result)
   } catch (e) {
-    const msg = String(e)
-    const isQuota = msg.includes('429') || msg.includes('quota') || msg.includes('rate')
-    return NextResponse.json({
-      error: isQuota ? 'Mistral rate limit nået. Prøv igen om lidt.' : msg
-    }, { status: isQuota ? 429 : 500 })
+    if (e instanceof AiError) return NextResponse.json({ error: e.message }, { status: e.status })
+    return NextResponse.json({ error: 'Billedanalyse fejlede.' }, { status: 500 })
   }
 }

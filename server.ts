@@ -24,10 +24,8 @@ app.prepare().then(() => {
       const isSunday = now.getDay() === 0
       if (!isSunday) return
 
-      // Hent konfigureret tidspunkt fra database via API
-      const res = await fetch(`http://localhost:${port}/api/settings`)
-      const settings = await res.json() as Record<string, string>
-      const sendTime = settings.telegram_send_time || '09:00'
+      // Send time comes from the environment (.env), default Sunday 09:00
+      const sendTime = process.env.TELEGRAM_SEND_TIME || '09:00'
       const [hour, minute] = sendTime.split(':').map(Number)
 
       if (now.getHours() === hour && now.getMinutes() === minute) {

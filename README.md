@@ -9,15 +9,15 @@ A Danish family meal planning web app for self-hosting. Plan the week's meals, t
 - **Week planning** — Plan all 7 days. Navigate forward/backward between weeks. Mark days as "Eating out" or "No cooking". Support for meals that stretch into the next day as leftovers.
 - **Favourites** — Highly rated meals are automatically saved as favourites and can be planned directly from the week view. Create your own recipes from scratch in the Favourites panel.
 - **Inline editing** — Edit ingredients and recipe steps in place — on planned meals, AI suggestions, and favourites.
-- **AI meal suggestions** — Mistral AI generates suggestions with description, ingredients (scaled to family size), and step-by-step recipe. Adapts to the number of empty days and avoids meals made within the last 14 days.
+- **AI meal suggestions** — Claude generates suggestions with description, ingredients (scaled to family size), and step-by-step recipe. Adapts to the number of empty days and avoids meals made within the last 14 days.
 - **2-day meals** — Mark an AI suggestion as "Stretches over 2 days". AI scales ingredients up and the next day is automatically set as leftovers.
 - **Ratings** — Rate meals 1–5 stars with category badges after cooking. Rating replaces the previous one and is shown on both planned meals and favourites. Editable at any time.
-- **Inventory** — Freezer and pantry with colour-coded category badges. Barcode scanning via camera. Image recognition via Mistral Vision (Pixtral-12B).
+- **Inventory** — Freezer and pantry with colour-coded category badges. Barcode scanning via camera. Image recognition via Claude vision.
 - **Shopping list** — Auto-generated from the week plan's ingredients. Permanent items from settings are added automatically.
 - **Meal history** — All meals you have cooked with date and star rating.
 - **Statistics** — Weekly cooking rate, inventory age breakdown, and positive reinforcement badges.
 - **Telegram** — Weekly message sent automatically on Sunday with meal plan and shopping list.
-- **AI log** — See exactly which prompts are sent to Mistral and when (under Settings).
+- **AI log** — See exactly which prompts are sent to the AI and when (under Settings).
 
 ## Tech stack
 
@@ -26,7 +26,7 @@ A Danish family meal planning web app for self-hosting. Plan the week's meals, t
 | Frontend | Next.js 15 (App Router), TypeScript, Tailwind CSS |
 | Backend | Next.js API routes, Node.js custom server |
 | Database | SQLite via better-sqlite3 |
-| AI | Mistral AI — `mistral-small-latest` (text), `pixtral-12b-2409` (images) |
+| AI | Claude (Anthropic API) — default `claude-opus-5-5`, selectable under Settings |
 | Images | Unsplash API (optional) |
 | Barcode | Open Food Facts API |
 | Scheduling | node-cron (Telegram dispatch on Sunday) |
@@ -67,7 +67,22 @@ docker compose -f docker-compose.dev.yml down
 
 ## Configuration
 
-All settings are managed in the app under **Settings**:
+### Environment (`.env`)
+
+Secrets live in the server environment, not in the app. Copy `.env.example` to `.env` for local development (git-ignored; docker compose reads it automatically). In production set the same variables on the Portainer stack.
+
+| Variable | Description |
+|----------|-------------|
+| `ANTHROPIC_API_KEY` | Claude API key, from [platform.claude.com](https://platform.claude.com) → API Keys |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token, from @BotFather |
+| `TELEGRAM_CHAT_ID` | Group chat or personal chat |
+| `TELEGRAM_SEND_TIME` | Sunday send time, `HH:MM` (default `09:00`) |
+| `UNSPLASH_ACCESS_KEY` | Optional — food photos on AI suggestions (unsplash.com/developers) |
+| `KITCHEN_DASHBOARD_TOKEN` | Bearer token for `/api/external/*` (kitchen wall dashboard) |
+
+Settings shows whether Claude, Telegram and Unsplash are set up.
+
+### In the app (Settings)
 
 | Setting | Description |
 |---------|-------------|
@@ -75,13 +90,9 @@ All settings are managed in the app under **Settings**:
 | Allergies/preferences | Used in AI prompts |
 | Food preferences for AI | Free text about what the family likes |
 | Auto-save as favourite at | Star threshold for auto-favourite (3–5, default 4) |
-| Mistral API key | Free at [console.mistral.ai](https://console.mistral.ai) |
-| Mistral model | `mistral-small-latest` recommended (free, EU) |
-| Unsplash API key | Optional — adds food images to suggestions |
-| Telegram bot token | From @BotFather |
-| Telegram chat ID | Group chat or personal chat |
-| Send time | Sunday at HH:MM |
-| Permanent shopping items | Added automatically to the shopping list every week |
+| AI model | Claude Opus 5.5 (best), Sonnet 5.5 or Haiku 5.5 (cheaper, faster) |
+| Permanent shopping items | Added automatically to the shopping list every week (edited as removable chips) |
+| Item catalogue | Usual items per category for the kitchen wall dashboard, edited as removable chips |
 
 ## Business rules
 
@@ -107,7 +118,7 @@ All settings are managed in the app under **Settings**:
 
 ### 2-day meals
 - Toggle "Stretches over 2 days?" on an AI suggestion before selecting a day.
-- Mistral scales the ingredients: primary ingredients doubled, flavourings +50%, liquids doubled.
+- Claude scales the ingredients: primary ingredients doubled, flavourings +50%, liquids doubled.
 - Day 1 is saved with the scaled ingredients. Day 2 is automatically set as leftovers.
 
 ### Favourites
@@ -121,7 +132,7 @@ All settings are managed in the app under **Settings**:
 ### Inventory
 - Two locations: freezer and pantry.
 - Colour-coded category badges: meat (red), fish (blue), produce (green), dairy (yellow), desserts (pink), other (purple).
-- Items can be added manually, via barcode scanning (Open Food Facts), or image analysis (Pixtral Vision).
+- Items can be added manually, via barcode scanning (Open Food Facts), or image analysis (Claude vision).
 
 ### Statistics
 - Weekly cooking rate shown as day-by-day bars for the last 4 weeks.
@@ -131,7 +142,7 @@ All settings are managed in the app under **Settings**:
 
 ## AI prompts
 
-Prompts are hardcoded in the codebase and can be tweaked directly in the source files. Dynamic values are inserted by the server at runtime. The app UI strings inside prompts remain in Danish as they are sent to Mistral to generate Danish content.
+Prompts are hardcoded in the codebase and can be tweaked directly in the source files. Dynamic values are inserted by the server at runtime. The app UI strings inside prompts remain in Danish as they are sent to Claude to generate Danish content.
 
 ### Meal suggestions (`src/app/api/plan/suggest/route.ts`)
 
@@ -197,7 +208,7 @@ Returnér KUN et JSON-array med de justerede ingredienser på dansk (ingen markd
 
 ### Image analysis (`src/app/api/vision/route.ts`)
 
-Pixtral-12B analyses a photo of an item and returns JSON with name, category, quantity, and location (freezer/pantry).
+Claude analyses a photo of an item and returns JSON with name and category.
 
 ## Project structure
 
@@ -211,13 +222,12 @@ src/
 │   │   ├── history/       # Meal history
 │   │   ├── inventory/     # Inventory (freezer + pantry)
 │   │   ├── meals/         # Recipes, ratings, and favourites
-│   │   ├── mock/          # Test data (seed/clear)
 │   │   ├── plan/          # Week plan + AI suggestions + 2-day scaling
 │   │   ├── settings/      # App settings
 │   │   ├── shopping/      # Shopping list
 │   │   ├── stats/         # Statistics API
 │   │   ├── telegram/      # Manual Telegram test
-│   │   └── vision/        # Image analysis (Pixtral)
+│   │   └── vision/        # Image analysis (Claude vision)
 │   ├── historik/
 │   ├── indkob/
 │   ├── indstillinger/

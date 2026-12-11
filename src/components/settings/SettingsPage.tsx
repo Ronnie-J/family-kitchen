@@ -1,8 +1,10 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { Save, Send, Eye, EyeOff, Check, ChevronDown, ChevronUp, Trash2 } from 'lucide-react'
+import { Save, Check, ChevronDown, ChevronUp, Trash2, CircleCheck, CircleAlert } from 'lucide-react'
 import { SHOPPING_CATEGORIES, catalogKey } from '@/lib/shoppingCatalog'
+import { AI_MODELS, DEFAULT_AI_MODEL } from '@/lib/aiModels'
+import ChipListEditor from './ChipListEditor'
 
 type Settings = Record<string, string>
 
@@ -15,18 +17,31 @@ type AiLog = {
   response_preview: string | null
 }
 
+const LOG_TYPES: Record<string, { label: string; className: string }> = {
+  suggest: { label: 'Forslag', className: 'bg-orange-50 text-orange-600' },
+  scale: { label: '2 dage', className: 'bg-amber-50 text-amber-700' },
+  vision: { label: 'Foto', className: 'bg-blue-50 text-blue-600' },
+}
+
+const splitList = (value: string | undefined) => (value ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+
+function EnvStatus({ ok, okText, missingText }: { ok: boolean; okText: string; missingText: string }) {
+  return (
+    <div className={`mb-3 flex items-start gap-2 px-3 py-2.5 rounded-xl text-sm ${ok ? 'bg-green-50 text-green-700' : 'bg-amber-50 text-amber-700'}`}>
+      {ok ? <CircleCheck size={16} className="shrink-0 mt-0.5" /> : <CircleAlert size={16} className="shrink-0 mt-0.5" />}
+      <span>{ok ? okText : missingText}</span>
+    </div>
+  )
+}
+
 export default function SettingsPage() {
   const [settings, setSettings] = useState<Settings>({})
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
-  const [showKey, setShowKey] = useState(false)
-  const [testSending, setTestSending] = useState(false)
-  const [testResult, setTestResult] = useState<string | null>(null)
   const [logs, setLogs] = useState<AiLog[]>([])
   const [logsOpen, setLogsOpen] = useState(false)
   const [expandedLog, setExpandedLog] = useState<number | null>(null)
-  const [mockStatus, setMockStatus] = useState<string | null>(null)
 
   useEffect(() => {
     fetch('/api/settings').then(r => r.json()).then(d => {
@@ -42,22 +57,6 @@ export default function SettingsPage() {
     setLogs([])
   }
 
-  const loadMockData = async () => {
-    setMockStatus('Indlæser...')
-    const res = await fetch('/api/mock', { method: 'POST' })
-    const data = await res.json()
-    setMockStatus(data.message)
-    setTimeout(() => setMockStatus(null), 3000)
-  }
-
-  const clearMockData = async () => {
-    setMockStatus('Rydder...')
-    const res = await fetch('/api/mock', { method: 'DELETE' })
-    const data = await res.json()
-    setMockStatus(data.message)
-    setTimeout(() => setMockStatus(null), 3000)
-  }
-
   const set = (key: string, value: string) => setSettings(s => ({ ...s, [key]: value }))
 
   const save = async () => {
@@ -70,15 +69,6 @@ export default function SettingsPage() {
     setSaving(false)
     setSaved(true)
     setTimeout(() => setSaved(false), 2500)
-  }
-
-  const testTelegram = async () => {
-    setTestSending(true)
-    const res = await fetch('/api/telegram/send', { method: 'POST' })
-    const data = await res.json()
-    setTestSending(false)
-    setTestResult(data.ok ? 'Testbesked sendt!' : `Fejl: ${data.error}`)
-    setTimeout(() => setTestResult(null), 4000)
   }
 
   if (loading) return <div className="p-6 text-stone-400">Indlæser...</div>
@@ -179,35 +169,19 @@ export default function SettingsPage() {
         {/* AI */}
         <section className="bg-white rounded-2xl border border-stone-100 p-5">
           <h2 className="font-semibold text-stone-800 mb-4">🤖 AI-indstillinger</h2>
+          <EnvStatus
+            ok={settings.ai_configured === 'true'}
+            okText="Claude er sat op"
+            missingText="Claude er ikke sat op: tilføj ANTHROPIC_API_KEY i serverens .env"
+          />
           <div className="mb-3">
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Mistral API-nøgle</label>
-            <div className="relative mt-1">
-              <input
-                type={showKey ? 'text' : 'password'}
-                value={settings.mistral_api_key || ''}
-                onChange={e => set('mistral_api_key', e.target.value)}
-                placeholder="..."
-                className="w-full border border-stone-200 rounded-xl px-3 py-2.5 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300 font-mono"
-              />
-              <button onClick={() => setShowKey(s => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400">
-                {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-            <p className="text-xs text-stone-400 mt-1">
-              Gratis nøgle: <span className="font-medium">console.mistral.ai</span> → API Keys. Virker i EU. Fotoanalyse bruger Pixtral-12B.
-            </p>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Mistral-model (AI-forslag)</label>
+            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">AI-model</label>
             <select
-              value={settings.mistral_model || 'mistral-small-latest'}
-              onChange={e => set('mistral_model', e.target.value)}
+              value={settings.ai_model || DEFAULT_AI_MODEL}
+              onChange={e => set('ai_model', e.target.value)}
               className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300"
             >
-              <option value="mistral-small-latest">mistral-small-latest (anbefalet, gratis)</option>
-              <option value="open-mistral-nemo">open-mistral-nemo (gratis, lille)</option>
-              <option value="mistral-medium-latest">mistral-medium-latest (betalt, bedre)</option>
-              <option value="mistral-large-latest">mistral-large-latest (betalt, bedst)</option>
+              {AI_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select>
           </div>
           <div>
@@ -237,83 +211,33 @@ export default function SettingsPage() {
 
         {/* Unsplash */}
         <section className="bg-white rounded-2xl border border-stone-100 p-5">
-          <h2 className="font-semibold text-stone-800 mb-4">🖼️ Billedintegration</h2>
-          <div>
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Unsplash API-nøgle (valgfrit)</label>
-            <input
-              type="password"
-              value={settings.unsplash_access_key || ''}
-              onChange={e => set('unsplash_access_key', e.target.value)}
-              placeholder="Unsplash Access Key"
-              className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300"
-            />
-            <p className="text-xs text-stone-400 mt-1">Tilføj madbilleder automatisk til AI-forslag. Opret en gratis konto på unsplash.com/developers</p>
-          </div>
+          <h2 className="font-semibold text-stone-800 mb-3">🖼️ Billeder</h2>
+          <EnvStatus
+            ok={settings.images_configured === 'true'}
+            okText="AI-forslag får madbilleder fra Unsplash"
+            missingText="Ingen madbilleder på AI-forslag: tilføj UNSPLASH_ACCESS_KEY i serverens .env (valgfrit)"
+          />
         </section>
 
-        {/* Telegram */}
+        {/* Telegram (configured in .env) */}
         <section className="bg-white rounded-2xl border border-stone-100 p-5">
-          <h2 className="font-semibold text-stone-800 mb-4">📱 Telegram</h2>
-          <div className="mb-3">
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Bot-token</label>
-            <input
-              type="password"
-              value={settings.telegram_bot_token || ''}
-              onChange={e => set('telegram_bot_token', e.target.value)}
-              placeholder="123456789:ABCdef..."
-              className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-orange-300"
-            />
-          </div>
-          <div className="mb-3">
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Chat-ID</label>
-            <input
-              value={settings.telegram_chat_id || ''}
-              onChange={e => set('telegram_chat_id', e.target.value)}
-              placeholder="-100xxxxxxxxxx"
-              className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-orange-300"
-            />
-          </div>
-          <div className="mb-4">
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Sendetidspunkt søndag</label>
-            <input
-              type="time"
-              value={settings.telegram_send_time || '09:00'}
-              onChange={e => set('telegram_send_time', e.target.value)}
-              className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300"
-            />
-          </div>
-          {testResult && (
-            <div className={`mb-3 px-3 py-2.5 rounded-xl text-sm ${testResult.includes('Fejl') ? 'bg-red-50 text-red-600' : 'bg-green-50 text-green-600'}`}>
-              {testResult}
-            </div>
-          )}
-          <button
-            onClick={testTelegram}
-            disabled={testSending}
-            className="flex items-center gap-2 px-4 py-2.5 border border-[#0088cc] text-[#0088cc] rounded-xl text-sm font-medium hover:bg-blue-50 disabled:opacity-50"
-          >
-            <Send size={14} />
-            {testSending ? 'Sender...' : 'Send testbesked nu'}
-          </button>
-          <p className="text-xs text-stone-400 mt-2">
-            Opret en bot via @BotFather. Find chat-ID ved at tilføje botten til gruppen og skrive en besked, derefter besøg: https://api.telegram.org/bot[TOKEN]/getUpdates
-          </p>
+          <h2 className="font-semibold text-stone-800 mb-3">📱 Telegram</h2>
+          <EnvStatus
+            ok={settings.telegram_configured === 'true'}
+            okText={`Ugeplan og indkøbsliste sendes søndag kl. ${settings.telegram_send_time_env || '09:00'}`}
+            missingText="Telegram er ikke sat op: tilføj TELEGRAM_BOT_TOKEN og TELEGRAM_CHAT_ID i serverens .env"
+          />
         </section>
 
         {/* Permanent shopping items */}
         <section className="bg-white rounded-2xl border border-stone-100 p-5">
-          <h2 className="font-semibold text-stone-800 mb-4">🛒 Faste indkøbsvarer</h2>
-          <div>
-            <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">Varer (én per linje)</label>
-            <textarea
-              value={settings.permanent_shopping_items || ''}
-              onChange={e => set('permanent_shopping_items', e.target.value)}
-              rows={5}
-              placeholder="Mælk&#10;Æg&#10;Brød"
-              className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300 resize-none"
-            />
-            <p className="text-xs text-stone-400 mt-1">Disse varer tilføjes automatisk til ugentlige indkøbslister</p>
-          </div>
+          <h2 className="font-semibold text-stone-800 mb-3">🛒 Faste indkøbsvarer</h2>
+          <ChipListEditor
+            label="Varer"
+            items={splitList(settings.permanent_shopping_items)}
+            onChange={items => set('permanent_shopping_items', items.join('\n'))}
+          />
+          <p className="text-xs text-stone-400 mt-2">Disse varer tilføjes automatisk til ugentlige indkøbslister</p>
         </section>
 
         {/* Catalogue for the kitchen wall dashboard */}
@@ -322,43 +246,15 @@ export default function SettingsPage() {
           <p className="text-xs text-stone-400 mb-4">
             Varer I plejer at købe. På vægskærmen i køkkenet trykker man på en kategori og derefter en vare for at sætte den på indkøbslisten.
           </p>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-6 sm:grid-cols-2">
             {SHOPPING_CATEGORIES.map(c => (
-              <div key={c.id}>
-                <label className="text-xs font-medium text-stone-500 uppercase tracking-wide">{c.name} (én per linje)</label>
-                <textarea
-                  value={settings[catalogKey(c.id)] ?? ''}
-                  onChange={e => set(catalogKey(c.id), e.target.value)}
-                  rows={4}
-                  className="w-full mt-1 border border-stone-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300 resize-y"
-                />
-              </div>
+              <ChipListEditor
+                key={c.id}
+                label={c.name}
+                items={splitList(settings[catalogKey(c.id)])}
+                onChange={items => set(catalogKey(c.id), items.join('\n'))}
+              />
             ))}
-          </div>
-        </section>
-
-        {/* Mock data */}
-        <section className="bg-white rounded-2xl border border-stone-100 p-5">
-          <h2 className="font-semibold text-stone-800 mb-1">🧪 Testdata</h2>
-          <p className="text-xs text-stone-400 mb-4">
-            Fylder lager, ugeplanen, indkøbsliste og historik med realistiske data til test. Ryd sletter alt ikke-permanent data.
-          </p>
-          {mockStatus && (
-            <div className="mb-3 px-3 py-2 rounded-xl text-sm bg-blue-50 text-blue-600">{mockStatus}</div>
-          )}
-          <div className="flex gap-3">
-            <button
-              onClick={loadMockData}
-              className="flex-1 py-2.5 bg-stone-800 text-white rounded-xl text-sm font-medium hover:bg-stone-700 transition-colors"
-            >
-              Indlæs testdata
-            </button>
-            <button
-              onClick={clearMockData}
-              className="flex-1 py-2.5 border border-red-200 text-red-500 rounded-xl text-sm font-medium hover:bg-red-50 transition-colors"
-            >
-              Ryd alt data
-            </button>
           </div>
         </section>
 
@@ -391,12 +287,8 @@ export default function SettingsPage() {
                     <div key={log.id} className="px-5 py-3">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full font-medium ${
-                            log.type === 'suggest'
-                              ? 'bg-orange-50 text-orange-600'
-                              : 'bg-blue-50 text-blue-600'
-                          }`}>
-                            {log.type === 'suggest' ? 'Forslag' : 'Vision'}
+                          <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full font-medium ${LOG_TYPES[log.type]?.className ?? 'bg-stone-100 text-stone-600'}`}>
+                            {LOG_TYPES[log.type]?.label ?? log.type}
                           </span>
                           <span className="text-xs text-stone-400 shrink-0">{log.model}</span>
                           <span className="text-xs text-stone-300 shrink-0">·</span>

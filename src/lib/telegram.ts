@@ -1,15 +1,25 @@
 import { getShoppingItems } from '@/lib/shoppingList'
 import { getDb } from './db'
 
-export async function sendTelegramMessage(text: string): Promise<{ ok: boolean; error?: string }> {
-  const db = getDb()
-  const getS = (key: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? ''
+/** Telegram is configured in the server environment (.env), not in Settings. */
+export function getTelegramConfig() {
+  return {
+    botToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
+    chatId: process.env.TELEGRAM_CHAT_ID ?? '',
+    sendTime: process.env.TELEGRAM_SEND_TIME || '09:00',
+  }
+}
 
-  const botToken = getS('telegram_bot_token')
-  const chatId = getS('telegram_chat_id')
+export function isTelegramConfigured() {
+  const { botToken, chatId } = getTelegramConfig()
+  return Boolean(botToken && chatId)
+}
+
+export async function sendTelegramMessage(text: string): Promise<{ ok: boolean; error?: string }> {
+  const { botToken, chatId } = getTelegramConfig()
 
   if (!botToken || !chatId) {
-    return { ok: false, error: 'Telegram bot-token eller chat-ID mangler i indstillinger' }
+    return { ok: false, error: 'Telegram er ikke sat op (TELEGRAM_BOT_TOKEN og TELEGRAM_CHAT_ID mangler i serverens .env)' }
   }
 
   try {

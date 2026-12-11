@@ -12,6 +12,12 @@ services:
       # Token for the kitchen wall dashboard (/api/external/*). Set in Portainer; the same value as
       # FAMILYKITCHEN_API_TOKEN in kitchen-dashboard.
       KITCHEN_DASHBOARD_TOKEN: ${KITCHEN_DASHBOARD_TOKEN}
+      # Secrets live in the environment, not in Settings. Set them in Portainer.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+      TELEGRAM_SEND_TIME: ${TELEGRAM_SEND_TIME:-09:00}
+      UNSPLASH_ACCESS_KEY: ${UNSPLASH_ACCESS_KEY:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/settings"]

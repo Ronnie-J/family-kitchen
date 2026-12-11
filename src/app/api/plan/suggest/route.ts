@@ -1,6 +1,52 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { Mistral } from '@mistralai/mistralai'
+import { AiError, askClaudeJson } from '@/lib/ai'
+
+type Suggestion = {
+  name: string
+  description: string
+  prep_time: number
+  ingredients: string[]
+  recipe: string[]
+  uses_inventory: boolean
+}
+
+const SUGGESTION_SCHEMA = {
+  type: 'object',
+  properties: {
+    suggestions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          description: { type: 'string' },
+          prep_time: { type: 'integer' },
+          ingredients: { type: 'array', items: { type: 'string' } },
+          recipe: { type: 'array', items: { type: 'string' } },
+          uses_inventory: { type: 'boolean' },
+        },
+        required: ['name', 'description', 'prep_time', 'ingredients', 'recipe', 'uses_inventory'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['suggestions'],
+  additionalProperties: false,
+}
+
+const SYSTEM = `Du er en familiekogebog-assistent, der foreslår aftensmad til en dansk familie.
+
+- Alle navne, beskrivelser, ingredienser og trin skrives på dansk.
+- Ingrediensmængder afpasses præcis til det antal personer, familieprofilen angiver.
+- "ingredients" er strenge med mængde + navn, fx "500g pasta" eller "3 fed hvidløg".
+- "recipe" er 4-8 korte trin, der beskriver fremgangsmåden.
+- "description" er 2-3 appetitlige sætninger.
+- "prep_time" er den samlede tid i minutter.
+- "uses_inventory" er true, hvis retten bruger noget fra familiens lager.
+- Prioritér retter, der bruger det, der allerede er på lager.
+- Varier mellem hurtige hverdagsretter og lidt mere festlige retter til weekenden.
+- Respektér familiens allergier og præferencer nøje.`
 
 export async function POST(req: NextRequest) {
   const db = getDb()
@@ -9,27 +55,26 @@ export async function POST(req: NextRequest) {
 
   const getS = (key: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? ''
 
-  const apiKey = getS('mistral_api_key')
-  if (!apiKey) return NextResponse.json({ error: 'Mistral API-nøgle mangler i indstillinger' }, { status: 400 })
-
-  const model = getS('mistral_model') || 'mistral-small-latest'
-
   const inventory = db.prepare(`
     SELECT name, category, quantity, location FROM inventory_items
     WHERE removed_at IS NULL ORDER BY location, category, name
   `).all() as { name: string; category: string; quantity: string; location: string }[]
 
   const recentHistory = db.prepare(`
-    SELECT meal_name, made_at, stars FROM meal_history
+    SELECT meal_name, made_at FROM meal_history
     WHERE made_at >= date('now', '-14 days', 'localtime')
     ORDER BY made_at DESC
-  `).all() as { meal_name: string; made_at: string; stars: number }[]
+  `).all() as { meal_name: string; made_at: string }[]
 
   const favorites = db.prepare(`
-    SELECT name, description, avg_rating FROM meals
+    SELECT name, avg_rating FROM meals
     WHERE is_favorite = 1 AND exclude_from_suggestions = 0
     ORDER BY avg_rating DESC LIMIT 10
-  `).all() as { name: string; description: string; avg_rating: number }[]
+  `).all() as { name: string; avg_rating: number }[]
+
+  const excluded = db.prepare(`
+    SELECT name FROM meals WHERE exclude_from_suggestions = 1 ORDER BY name
+  `).all() as { name: string }[]
 
   const adults = getS('family_adults')
   const children = getS('family_children')
@@ -40,74 +85,49 @@ export async function POST(req: NextRequest) {
 
   const freezerItems = inventory.filter(i => i.location === 'freezer')
   const pantryItems = inventory.filter(i => i.location === 'pantry')
+  const listItems = (items: typeof inventory) => items.length > 0
+    ? items.map(i => `- ${i.name} (${i.category})${i.quantity ? ` – ${i.quantity}` : ''}`).join('\n')
+    : 'Tomt'
 
   const persons = (parseInt(adults) || 2) + (parseInt(children) || 0)
 
-  const prompt = `Du er en familiekogebog-assistent. Foreslå ${days} middagsretter til en dansk familie.
+  const prompt = `Foreslå ${days} forskellige middagsretter.
 
 FAMILIEPROFIL:
 - ${adults} voksne og ${children} børn (alder: ${childAges || 'ikke angivet'}) = ${persons} personer i alt
 - Allergier/præferencer: ${allergies || 'ingen'}
 - Køkkentype: ${kitchenType}
-- Madpræferencer: ${aiPreferences}
+- Madpræferencer: ${aiPreferences || 'ingen angivet'}
 
 LAGER – FRYSER:
-${freezerItems.length > 0 ? freezerItems.map(i => `- ${i.name} (${i.category})${i.quantity ? ` – ${i.quantity}` : ''}`).join('\n') : 'Tomt'}
+${listItems(freezerItems)}
 
 LAGER – SPISEKAMMER:
-${pantryItems.length > 0 ? pantryItems.map(i => `- ${i.name} (${i.category})${i.quantity ? ` – ${i.quantity}` : ''}`).join('\n') : 'Tomt'}
+${listItems(pantryItems)}
 
-SENESTE RETTER (undgå gentagelse):
-${recentHistory.length > 0 ? recentHistory.map(h => `- ${h.meal_name} (${h.made_at.split('T')[0]})`).join('\n') : 'Ingen historik'}
+SENESTE RETTER (undgå gentagelse — lavet inden for 14 dage):
+${recentHistory.length > 0 ? recentHistory.map(h => `- ${h.meal_name} (${h.made_at.split(/[T ]/)[0]})`).join('\n') : 'Ingen historik'}
 
 FAVORITTER (forsøg at inkludere 1-2):
 ${favorites.length > 0 ? favorites.map(f => `- ${f.name} (${f.avg_rating.toFixed(1)}★)`).join('\n') : 'Ingen favoritter endnu'}
 
-Returnér præcis et JSON-array med ${days} retter i dette format (ingen markdown, kun JSON):
-[
-  {
-    "name": "Rettens navn",
-    "description": "Kort appetitlig beskrivelse (2-3 sætninger)",
-    "prep_time": 30,
-    "ingredients": ["500g pasta", "400g hakket oksekød", "2 dåser hakkede tomater"],
-    "recipe": ["Kog pasta i rigeligt saltet vand i 10 min.", "Brun det hakkede kød på en varm pande.", "Tilsæt tomater, krydr med salt og peber, lad simre 15 min."],
-    "uses_inventory": true
-  }
-]
+FORESLÅ IKKE (familien vil ikke have dem igen):
+${excluded.length > 0 ? excluded.map(e => `- ${e.name}`).join('\n') : 'Ingen'}
 
-VIGTIGT:
-- Alle ingrediensmængder skal være afpasset til præcis ${persons} personer
-- "ingredients" er en liste af strenge med mængde + navn, fx "500g pasta" eller "3 fed hvidløg"
-- "recipe" er en liste af korte trin (4-8 trin) der beskriver fremgangsmåden trin for trin
-- Prioritér retter der bruger det der allerede er på lager
-- Varier mellem hurtige hverdagsretter og lidt mere festlige retter til weekend
-- Alle navne, tekster og trin skal være på dansk`
+Alle ingrediensmængder skal være til præcis ${persons} personer.`
 
   try {
-    const client = new Mistral({ apiKey })
-
-    db.prepare(`INSERT INTO ai_logs (type, model, prompt) VALUES (?, ?, ?)`).run('suggest', model, prompt)
-
-    const response = await client.chat.complete({
-      model,
-      messages: [{ role: 'user', content: prompt }],
+    const { suggestions } = await askClaudeJson<{ suggestions: Suggestion[] }>({
+      type: 'suggest',
+      system: SYSTEM,
+      prompt,
+      schema: SUGGESTION_SCHEMA,
+      effort: 'medium',
     })
 
-    const text = (response.choices?.[0]?.message?.content as string) ?? ''
-
-    db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid()`).run(
-      text.slice(0, 300)
-    )
-    const jsonMatch = text.match(/\[[\s\S]*\]/)
-    if (!jsonMatch) throw new Error('Kunne ikke parse svar fra Mistral')
-
-    const suggestions = JSON.parse(jsonMatch[0])
-
-    const unsplashKey = getS('unsplash_access_key')
-    const enriched = await Promise.all(suggestions.map(async (s: {
-      name: string; description: string; prep_time: number; ingredients: string[]; recipe: string[]; uses_inventory: boolean
-    }) => {
-      let image_url = null
+    const unsplashKey = process.env.UNSPLASH_ACCESS_KEY
+    const enriched = await Promise.all(suggestions.map(async s => {
+      let image_url: string | null = null
       if (unsplashKey) {
         try {
           const imgRes = await fetch(
@@ -123,10 +143,7 @@ VIGTIGT:
 
     return NextResponse.json({ suggestions: enriched })
   } catch (e) {
-    const msg = String(e)
-    const isQuota = msg.includes('429') || msg.includes('quota') || msg.includes('rate')
-    return NextResponse.json({
-      error: isQuota ? 'Mistral rate limit nået. Prøv igen om lidt.' : msg
-    }, { status: isQuota ? 429 : 500 })
+    if (e instanceof AiError) return NextResponse.json({ error: e.message }, { status: e.status })
+    return NextResponse.json({ error: 'AI-forslag fejlede.' }, { status: 500 })
   }
 }

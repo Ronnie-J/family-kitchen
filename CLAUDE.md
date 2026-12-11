@@ -26,7 +26,7 @@ Do not run `npx next build` alone as verification — use the Docker build inste
 - **Next.js 15 App Router** — all pages in `src/app/`, all components in `src/components/`
 - **SQLite** via `better-sqlite3` — synchronous, server-side only. Never in Client Components.
 - **Tailwind CSS** — stone colour palette as base. Orange (`orange-500`) as primary colour. Rounded cards (`rounded-xl/2xl`). Mobile-first.
-- **Mistral AI** — `mistral-small-latest` for text suggestions, `pixtral-12b-2409` for image analysis. Import as `import { Mistral } from '@mistralai/mistralai'` (named export, not default).
+- **Claude (Anthropic API)** via `@anthropic-ai/sdk`. All calls go through `askClaudeJson()` in `src/lib/ai.ts` (structured JSON output, logging, Danish error messages). API key: env `ANTHROPIC_API_KEY` only; model: setting `ai_model` (selectable in Settings) (default `claude-opus-5-5`, list in `src/lib/aiModels.ts`, which must stay free of server-only imports because the Settings page uses it). Server-side refusal fallback (`fallbacks: "default"`) is on for Opus 5.5 and Sonnet 5.5.
 - **App language is Danish** — all UI text, AI prompts, and user-facing error messages must remain in Danish.
 
 ## Database
@@ -44,12 +44,7 @@ Types are exported from `db.ts` — update them when the schema changes.
 
 **Week calculation:** Always use local date fields (`d.getFullYear()`, `d.getMonth()+1`, `d.getDate()`) — never `toISOString()` which converts to UTC and gives the wrong date in CEST (+2).
 
-**AI logging:** All Mistral calls must be logged to the `ai_logs` table:
-```typescript
-db.prepare(`INSERT INTO ai_logs (type, model, prompt) VALUES (?, ?, ?)`).run(type, model, prompt)
-// After response:
-db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid()`).run(text.slice(0, 300))
-```
+**AI logging:** All AI calls are logged to the `ai_logs` table (type, model, prompt, then `response_preview`; failures are stored as `FEJL: ...`). `askClaudeJson()` does this — don't call the SDK directly from routes.
 
 **Family size in AI prompts:** `persons = parseInt(adults) + parseInt(children)` — used to scale ingredient quantities.
 
@@ -69,11 +64,13 @@ db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid
 
 **Shopping list sources:** `shopping_items.source` is `plan` (generated from the week plan, belongs to `week_start`; "Fra plan" replaces only these) or `manual` (added by hand, `week_start` NULL, stays on the list until checked off; checked manual items stay visible for 6 hours, then disappear). `checked_at` is set when an item is checked. The shopping week is decided by the server (`getShoppingWeekStart`): Monday-Friday the current week, from Saturday the coming week (the family shops at the weekend for the week ahead, and makes that week's meal plan then). List logic lives in `src/lib/shoppingList.ts`; adding by hand reuses an existing unchecked item with the same name (Danish-aware comparison).
 
-**Shopping catalogue:** usual items per category for the kitchen wall dashboard, stored as settings `shopping_catalog_<id>` (newline-separated) and edited under Settings. Category ids are stable (the dashboard draws an icon per id): see `src/lib/shoppingCatalog.ts`.
+**Shopping catalogue:** usual items per category for the kitchen wall dashboard, stored as settings `shopping_catalog_<id>` (newline-separated) and edited under Settings as removable chips (`src/components/settings/ChipListEditor.tsx`). Category ids are stable (the dashboard draws an icon per id): see `src/lib/shoppingCatalog.ts`.
 
 **External API (kitchen wall dashboard):** `/api/external/*` requires `Authorization: Bearer $KITCHEN_DASHBOARD_TOKEN` (closed if the env var is unset). The app's own UI has no login and keeps using `/api/shopping`. Endpoints: `GET /api/external/shopping` (unchecked items + catalogue), `POST /api/external/shopping` `{ name, category? }`, `DELETE /api/external/shopping/{id}` (not permanent items).
 
-**Permanent shopping items:** The `permanent_shopping_items` setting stores a newline-separated list. These are merged dynamically in the shopping GET route and in `telegram.ts` — they are not stored in `shopping_items`.
+**Secrets live in the environment, never in the database:** `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_SEND_TIME` (default `09:00`), `UNSPLASH_ACCESS_KEY` (optional), `KITCHEN_DASHBOARD_TOKEN`. Locally in `.env` (git-ignored, template `.env.example`), in production on the Portainer stack. `/api/settings` adds read-only status keys (`ai_configured`, `telegram_configured`, `telegram_send_time_env`, `images_configured`) and never returns or accepts the old `telegram_*` / `unsplash_access_key` rows. There is no test-data feature.
+
+**Permanent shopping items:** The `permanent_shopping_items` setting stores a newline-separated list (edited as chips in Settings). These are merged dynamically in the shopping GET route and in `telegram.ts` — they are not stored in `shopping_items`.
 
 ## Business rules
 
@@ -92,7 +89,7 @@ db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid
 - Suggestions are not auto-assigned to days — the user selects via chips
 
 ### 2-day meal (`/api/plan/scale`)
-- When "Stretches over 2 days" is toggled on an AI suggestion, Mistral is called to scale the ingredients up
+- When "Stretches over 2 days" is toggled on an AI suggestion, Claude is called to scale the ingredients up
 - Primary ingredients (meat, fish, pasta, rice, potatoes, beans) are doubled
 - Flavourings (garlic, onion, spices, oil) are increased by ~50%
 - Liquids (stock, cream, coconut milk) are doubled
@@ -109,82 +106,15 @@ db.prepare(`UPDATE ai_logs SET response_preview = ? WHERE id = last_insert_rowid
 ### Inventory
 - Two locations: `freezer` and `pantry`
 - Colour-coded category badges: meat (red), fish (blue), produce (green), dairy (yellow), desserts (pink), other (purple)
-- Items can be scanned via barcode (Open Food Facts) or image analysis (Pixtral Vision)
+- Items can be scanned via barcode (Open Food Facts) or image analysis (Claude vision)
 
 ## AI prompts
 
-Prompts are hardcoded in the source files and can be tweaked directly. Dynamic values are injected by the server at runtime. Prompt content remains in Danish as Mistral is instructed to return Danish text.
+Prompts are hardcoded in the route files and can be tweaked directly; dynamic values are injected at runtime. Prompt text stays in Danish so Claude answers in Danish. Each route passes a JSON schema, so the response shape is enforced by the API (no regex parsing).
 
-### Meal suggestions (`src/app/api/plan/suggest/route.ts`)
-
-```
-Du er en familiekogebog-assistent. Foreslå [N] middagsretter til en dansk familie.
-
-FAMILIEPROFIL:
-- [X] voksne og [Y] børn (alder: [aldre]) = [total] personer i alt
-- Allergier/præferencer: [allergier]
-- Køkkentype: [køkkentype]
-- Madpræferencer: [ai_preferences]
-
-LAGER – FRYSER:
-- [vare] ([kategori]) – [mængde]
-...
-
-LAGER – SPISEKAMMER:
-- [vare] ([kategori]) – [mængde]
-...
-
-SENESTE RETTER (undgå gentagelse — lavet inden for 14 dage):
-- [ret] ([dato])
-...
-
-FAVORITTER (forsøg at inkludere 1-2):
-- [ret] ([★])
-...
-
-Returnér præcis et JSON-array med [N] retter i dette format (ingen markdown, kun JSON):
-[
-  {
-    "name": "Rettens navn",
-    "description": "Kort appetitlig beskrivelse (2-3 sætninger)",
-    "prep_time": 30,
-    "ingredients": ["500g pasta", "400g hakket oksekød", "2 dåser hakkede tomater"],
-    "recipe": ["Kog pasta i rigeligt saltet vand i 10 min.", "Brun det hakkede kød på en varm pande.", "..."],
-    "uses_inventory": true
-  }
-]
-
-VIGTIGT:
-- Alle ingrediensmængder skal være afpasset til præcis [total] personer
-- "ingredients" er en liste af strenge med mængde + navn, fx "500g pasta" eller "3 fed hvidløg"
-- "recipe" er en liste af korte trin (4-8 trin) der beskriver fremgangsmåden trin for trin
-- Prioritér retter der bruger det der allerede er på lager
-- Varier mellem hurtige hverdagsretter og lidt mere festlige retter til weekend
-- Alle navne, tekster og trin skal være på dansk
-```
-
-### 2-day scaling (`src/app/api/plan/scale/route.ts`)
-
-```
-Du har en opskrift på "[ret]" til [total] personer (1 dag). Juster ingrediensmængderne
-så der er nok til 2 dage — altså at man laver dobbelt portion dag 1 og gemmer rester til dag 2.
-
-Ingredienser til [total] personer / 1 dag:
-- [ingrediens]
-...
-
-Regler:
-- Primæringredienser (kød, fisk, pasta, ris, kartofler, bønner) fordobles
-- Smaggivere (hvidløg, løg, krydderier, olie) øges med ca. 50%
-- Væsker (bouillon, fløde, kokosmælk) fordobles
-
-Returnér KUN et JSON-array med de justerede ingredienser på dansk (ingen markdown, ingen forklaring):
-["800g hakket oksekød", "4 dåser hakkede tomater", "600g spaghetti"]
-```
-
-### Image analysis (`src/app/api/vision/route.ts`)
-
-Pixtral-12B analyses an image of an item and returns JSON with name, category, quantity, and location (freezer/pantry).
+- **Meal suggestions** (`src/app/api/plan/suggest/route.ts`): system prompt with the rules (Danish, quantities per person, 4–8 recipe steps, prefer inventory, vary weekday/weekend); user prompt with the family profile, freezer and pantry inventory, meals from the last 14 days (avoid), favourites (include 1–2), and meals marked `exclude_from_suggestions` (never suggest). Returns `{ suggestions: [{ name, description, prep_time, ingredients[], recipe[], uses_inventory }] }`.
+- **2-day scaling** (`src/app/api/plan/scale/route.ts`): returns `{ ingredients[] }` scaled by the rules above. On any failure the original ingredients are returned.
+- **Image analysis** (`src/app/api/vision/route.ts`): JPEG/PNG/GIF/WebP up to 5 MB; returns `{ name, category }` with category from the fixed Danish list.
 
 ## Key files
 
@@ -192,10 +122,11 @@ Pixtral-12B analyses an image of an item and returns JSON with name, category, q
 |------|----------------|
 | `src/lib/db.ts` | SQLite schema, migrations, exported types |
 | `src/lib/telegram.ts` | Weekly message building and Telegram dispatch |
-| `src/app/api/plan/suggest/route.ts` | Mistral AI suggestions with recipe and ingredients |
-| `src/app/api/plan/scale/route.ts` | Mistral ingredient scaling for 2-day meals |
+| `src/lib/ai.ts` | Claude client, `askClaudeJson()`, logging and error mapping |
+| `src/app/api/plan/suggest/route.ts` | AI meal suggestions with recipe and ingredients |
+| `src/app/api/plan/scale/route.ts` | AI ingredient scaling for 2-day meals |
 | `src/app/api/meals/[id]/rate/route.ts` | Rating + auto-favourite at threshold |
-| `src/app/api/vision/route.ts` | Pixtral image analysis for inventory scanning |
+| `src/app/api/vision/route.ts` | Claude image analysis for inventory scanning |
 | `src/app/api/stats/route.ts` | Statistics API (cooking rate, inventory age, badges) |
 | `src/components/plan/PlanPage.tsx` | Week planning including favourites and AI suggestions |
 | `src/components/settings/SettingsPage.tsx` | Settings including AI log and favourite threshold |

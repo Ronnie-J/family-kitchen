@@ -113,12 +113,7 @@ function initSchema(db: Database.Database) {
       ('allergies', ''),
       ('kitchen_type', 'blandet'),
       ('ai_preferences', 'Vi kan lide varieret mad. Børnene er lidt kræsne. Vi foretrækker retter der kan laves på under en time på hverdage.'),
-      ('mistral_api_key', ''),
-      ('mistral_model', 'mistral-small-latest'),
-      ('unsplash_access_key', ''),
-      ('telegram_bot_token', ''),
-      ('telegram_chat_id', ''),
-      ('telegram_send_time', '09:00'),
+      ('ai_model', 'claude-opus-5-5'),
       ('permanent_shopping_items', 'Mælk\nÆg\nBrød'),
       ('favorite_min_stars', '4');
   `)
@@ -132,6 +127,9 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE shopping_items ADD COLUMN source TEXT NOT NULL DEFAULT 'plan'`) } catch { /* exists */ }
   try { db.exec(`ALTER TABLE shopping_items ADD COLUMN category TEXT`) } catch { /* exists */ }
   try { db.exec(`ALTER TABLE shopping_items ADD COLUMN checked_at TEXT`) } catch { /* exists */ }
+  // Secrets moved to the environment (.env). Telegram and Unsplash rows are left alone so their values can be copied
+  // into .env; the settings API never returns or accepts them (see SERVER_ONLY_SETTINGS).
+  db.exec(`DELETE FROM settings WHERE key IN ('mistral_api_key', 'mistral_model', 'anthropic_api_key')`)
   seedShoppingCatalog(db)
 }
 
