@@ -3,7 +3,7 @@ import { getDb } from '@/lib/db'
 import { hasAiKey } from '@/lib/ai'
 import { getTelegramConfig, isTelegramConfigured } from '@/lib/telegram'
 
-// Old rows from when secrets were stored in the database. Never returned or written by this API.
+// Secrets live in the environment; db.ts deletes these old rows on startup. Never returned or written by this API.
 const SERVER_ONLY_SETTINGS = new Set(['telegram_bot_token', 'telegram_chat_id', 'telegram_send_time', 'unsplash_access_key'])
 
 // Derived from the environment, read-only for the UI.
