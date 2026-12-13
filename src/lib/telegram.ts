@@ -1,4 +1,4 @@
-import { getShoppingItems } from '@/lib/shoppingList'
+import { getShoppingItems, getShoppingWeekStart } from '@/lib/shoppingList'
 import { getDb } from './db'
 
 /** Telegram is configured in the server environment (.env), not in Settings. */
@@ -43,7 +43,9 @@ export async function sendTelegramMessage(text: string): Promise<{ ok: boolean; 
 export function buildWeeklyMessage(): string {
   const db = getDb()
 
-  const weekStart = getWeekStart()
+  // Same week as the shopping list: from Saturday the coming week (the message goes out on Sunday, when the
+  // family shops and plans for the week ahead).
+  const weekStart = getShoppingWeekStart()
   const plan = db.prepare(`
     SELECT day_of_week, meal_name, status FROM weekly_plan
     WHERE week_start = ? ORDER BY day_of_week
@@ -53,7 +55,8 @@ export function buildWeeklyMessage(): string {
 
   const dayNames = ['Mandag', 'Tirsdag', 'Onsdag', 'Torsdag', 'Fredag', 'Lørdag', 'Søndag']
 
-  let msg = `*🍽️ Ugeplan – uge ${getWeekNumber(new Date())}*\n\n`
+  const [y, m, d] = weekStart.split('-').map(Number)
+  let msg = `*🍽️ Ugeplan – uge ${getWeekNumber(new Date(y, m - 1, d))}*\n\n`
 
   for (let i = 0; i < 7; i++) {
     const entry = plan.find(p => p.day_of_week === i)
