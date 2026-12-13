@@ -139,9 +139,11 @@ export default function ShoppingPage() {
                     {item.quantity && <span className="text-stone-400 text-xs ml-1.5">({item.quantity})</span>}
                     {item.is_permanent ? <span className="ml-2 text-xs text-stone-400 bg-stone-100 px-1.5 py-0.5 rounded">Fast</span> : null}
                   </div>
-                  <button onClick={() => remove(item.id)} className="text-stone-300 hover:text-red-400 transition-colors">
-                    <Trash2 size={14} />
-                  </button>
+                  {!item.is_permanent && (
+                    <button onClick={() => remove(item.id)} className="text-stone-300 hover:text-red-400 transition-colors">
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -160,7 +162,9 @@ export default function ShoppingPage() {
                       <Check size={12} className="text-white" />
                     </button>
                     <span className="flex-1 text-stone-400 line-through text-sm">{item.name}</span>
-                    <button onClick={() => remove(item.id)} className="text-stone-300 hover:text-red-400"><Trash2 size={14} /></button>
+                    {!item.is_permanent && (
+                      <button onClick={() => remove(item.id)} className="text-stone-300 hover:text-red-400"><Trash2 size={14} /></button>
+                    )}
                   </div>
                 ))}
               </div>

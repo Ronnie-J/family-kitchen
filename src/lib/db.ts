@@ -127,6 +127,18 @@ function initSchema(db: Database.Database) {
   try { db.exec(`ALTER TABLE shopping_items ADD COLUMN source TEXT NOT NULL DEFAULT 'plan'`) } catch { /* exists */ }
   try { db.exec(`ALTER TABLE shopping_items ADD COLUMN category TEXT`) } catch { /* exists */ }
   try { db.exec(`ALTER TABLE shopping_items ADD COLUMN checked_at TEXT`) } catch { /* exists */ }
+  // Permanent items now get one row per shopping week (see syncPermanentItems). Old week-less permanent rows are
+  // folded into the `permanent_shopping_items` setting and removed.
+  const legacyPermanent = db.prepare(`SELECT name FROM shopping_items WHERE is_permanent = 1 AND week_start IS NULL`).all() as { name: string }[]
+  if (legacyPermanent.length > 0) {
+    const current = (db.prepare(`SELECT value FROM settings WHERE key = 'permanent_shopping_items'`).get() as { value: string } | undefined)?.value ?? ''
+    const names = current.split('\n').map(s => s.trim()).filter(Boolean)
+    for (const { name } of legacyPermanent) {
+      if (!names.some(n => n.toLocaleLowerCase('da') === name.trim().toLocaleLowerCase('da'))) names.push(name.trim())
+    }
+    db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('permanent_shopping_items', ?)`).run(names.join('\n'))
+    db.exec(`DELETE FROM shopping_items WHERE is_permanent = 1 AND week_start IS NULL`)
+  }
   // Secrets and their config live in the environment (.env), never in the database: remove the old rows.
   db.exec(`DELETE FROM settings WHERE key IN (
     'mistral_api_key', 'mistral_model', 'anthropic_api_key',
@@ -190,7 +202,7 @@ export type ShoppingItem = {
   is_checked: number
   is_permanent: number
   added_at: string
-  /** 'plan' (from the week plan) or 'manual' (added by hand). */
+  /** 'plan' (from the week plan), 'manual' (added by hand) or 'permanent' (from the setting, one row per week). */
   source: string
   /** Catalogue category id (see shoppingCatalog.ts), or null. */
   category: string | null

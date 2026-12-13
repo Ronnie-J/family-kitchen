@@ -21,39 +21,55 @@ export const CHECKED_VISIBLE_HOURS = 6
  * The shopping list for a week:
  * - items from the meal plan (source 'plan') belong to the week,
  * - items added by hand (source 'manual') belong to no week and stay until checked off,
- * - permanent items (is_permanent = 1) are always there.
+ * - permanent items (is_permanent = 1, source 'permanent') get a row per shopping week from the
+ *   `permanent_shopping_items` setting, so checking one off is saved and the next week starts unchecked.
  */
 export function getShoppingItems(db: Database.Database, week: string): ShoppingItem[] {
+  syncPermanentItems(db, week)
   return db.prepare(`
     SELECT * FROM shopping_items
-    WHERE is_permanent = 1
+    WHERE (is_permanent = 1 AND week_start = ?)
        OR (source = 'plan' AND week_start = ?)
        OR (source = 'manual' AND (is_checked = 0 OR checked_at >= datetime('now', 'localtime', ?)))
     ORDER BY is_permanent DESC, is_checked ASC, name ASC
-  `).all(week, `-${CHECKED_VISIBLE_HOURS} hours`) as ShoppingItem[]
+  `).all(week, week, `-${CHECKED_VISIBLE_HOURS} hours`) as ShoppingItem[]
 }
 
-/** Permanent items from the `permanent_shopping_items` setting that are not already on the list (virtual, negative ids). */
-export function getSettingItems(db: Database.Database, existing: { name: string }[]) {
-  const permanentSetting = (db.prepare('SELECT value FROM settings WHERE key = ?').get('permanent_shopping_items') as { value: string } | undefined)?.value ?? ''
-  const existingNames = new Set(existing.map(i => i.name.toLowerCase()))
-  return permanentSetting
-    .split('\n')
-    .map(s => s.trim())
-    .filter(s => s && !existingNames.has(s.toLowerCase()))
-    .map((s, idx) => ({ id: -(idx + 1), name: s, quantity: null, week_start: null, is_permanent: 1, is_checked: 0, source: 'manual', category: null, checked_at: null }))
+/** The names in the `permanent_shopping_items` setting. */
+export function getPermanentNames(db: Database.Database): string[] {
+  const value = (db.prepare('SELECT value FROM settings WHERE key = ?').get('permanent_shopping_items') as { value: string } | undefined)?.value ?? ''
+  return value.split('\n').map(s => s.trim()).filter(Boolean)
+}
+
+/**
+ * Make the week's permanent rows match the setting: add missing items (unchecked), remove items no longer in the
+ * setting, and drop rows from earlier weeks (their check marks no longer matter).
+ */
+export function syncPermanentItems(db: Database.Database, week: string) {
+  const names = getPermanentNames(db)
+  db.transaction(() => {
+    db.prepare(`DELETE FROM shopping_items WHERE is_permanent = 1 AND week_start < ?`).run(week)
+    const rows = db.prepare(`SELECT id, name FROM shopping_items WHERE is_permanent = 1 AND week_start = ?`).all(week) as { id: number; name: string }[]
+    for (const row of rows) {
+      if (!names.some(n => same(n, row.name))) db.prepare('DELETE FROM shopping_items WHERE id = ?').run(row.id)
+    }
+    const insert = db.prepare(`INSERT INTO shopping_items (name, week_start, is_permanent, source) VALUES (?, ?, 1, 'permanent')`)
+    for (const name of names) {
+      if (!rows.some(r => same(r.name, name))) insert.run(name, week)
+    }
+  })()
 }
 
 /** Danish-aware comparison (SQLite's lower() only knows ASCII, so "Æg" and "æg" would differ). */
 const same = (a: string, b: string) => a.trim().toLocaleLowerCase('da') === b.trim().toLocaleLowerCase('da')
 
 /**
- * Add an item by hand (no week). If the same item is already on the list and not checked off (also a permanent item
- * from settings), that one is returned instead: no duplicates when two people add milk.
+ * Add an item by hand (no week). If the same item is already on the list and not checked off (also a permanent
+ * item), that one is returned instead: no duplicates when two people add milk.
  */
 export function addManualItem(db: Database.Database, name: string, quantity: string | null, category: string | null): { item: Pick<ShoppingItem, 'id' | 'name'>; created: boolean } {
-  const open = db.prepare(`SELECT * FROM shopping_items WHERE is_checked = 0 AND (source = 'manual' OR is_permanent = 1)`).all() as ShoppingItem[]
-  const existing = open.find(i => same(i.name, name)) ?? getSettingItems(db, open).find(i => same(i.name, name))
+  const open = getShoppingItems(db, getShoppingWeekStart()).filter(i => !i.is_checked && i.source !== 'plan')
+  const existing = open.find(i => same(i.name, name))
   if (existing) return { item: existing, created: false }
   const result = db.prepare(`
     INSERT INTO shopping_items (name, quantity, week_start, is_permanent, source, category) VALUES (?, ?, NULL, 0, 'manual', ?)

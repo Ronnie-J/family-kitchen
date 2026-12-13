@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
 import { requireDashboardToken } from '@/lib/externalAuth'
 import { getShoppingCatalog, SHOPPING_CATEGORIES } from '@/lib/shoppingCatalog'
-import { addManualItem, getSettingItems, getShoppingItems, getShoppingWeekStart } from '@/lib/shoppingList'
+import { addManualItem, getShoppingItems, getShoppingWeekStart } from '@/lib/shoppingList'
 
 /**
  * For the kitchen wall dashboard (token: KITCHEN_DASHBOARD_TOKEN).
@@ -13,8 +13,7 @@ export async function GET(req: NextRequest) {
   if (denied) return denied
   const db = getDb()
   const week = getShoppingWeekStart()
-  const rows = getShoppingItems(db, week).filter(i => !i.is_checked)
-  const items = [...getSettingItems(db, rows), ...rows].map(i => ({
+  const items = getShoppingItems(db, week).filter(i => !i.is_checked).map(i => ({
     id: i.id,
     name: i.name,
     quantity: i.quantity,

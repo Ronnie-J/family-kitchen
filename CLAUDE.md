@@ -70,7 +70,7 @@ Types are exported from `db.ts` — update them when the schema changes.
 
 **Secrets live in the environment, never in the database:** `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_SEND_TIME` (default `09:00`), `UNSPLASH_ACCESS_KEY` (optional), `KITCHEN_DASHBOARD_TOKEN`. Locally in `.env` (git-ignored, template `.env.example`), in production on the Portainer stack. `/api/settings` adds read-only status keys (`ai_configured`, `telegram_configured`, `telegram_send_time_env`, `images_configured`) and never returns or accepts `telegram_*` / `unsplash_access_key` keys; `initSchema()` deletes any such old rows on startup. There is no test-data feature.
 
-**Permanent shopping items:** The `permanent_shopping_items` setting stores a newline-separated list (edited as chips in Settings). These are merged dynamically in the shopping GET route and in `telegram.ts` — they are not stored in `shopping_items`.
+**Permanent shopping items:** The `permanent_shopping_items` setting stores a newline-separated list (edited as chips in Settings). `syncPermanentItems()` in `src/lib/shoppingList.ts` (called by `getShoppingItems()`) gives each item one row per shopping week (`is_permanent = 1`, `source = 'permanent'`), so checking one off is saved and the next week starts unchecked. Rows from earlier weeks and items removed from the setting are deleted. Permanent items have no delete button; they are managed in Settings.
 
 ## Business rules
 

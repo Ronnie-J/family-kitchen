@@ -1,32 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDb } from '@/lib/db'
-import { addManualItem, getSettingItems, getShoppingItems, getShoppingWeekStart } from '@/lib/shoppingList'
+import { addManualItem, getShoppingItems, getShoppingWeekStart } from '@/lib/shoppingList'
 import { SHOPPING_CATEGORIES, getShoppingCatalog } from '@/lib/shoppingCatalog'
 
 export async function GET(req: NextRequest) {
   const db = getDb()
   const week = req.nextUrl.searchParams.get('week') || getShoppingWeekStart()
 
-  const items = getShoppingItems(db, week)
-  const settingItems = getSettingItems(db, items)
-
-  return NextResponse.json({ week_start: week, items: [...settingItems, ...items], catalog: getShoppingCatalog(db) })
+  return NextResponse.json({ week_start: week, items: getShoppingItems(db, week), catalog: getShoppingCatalog(db) })
 }
 
 export async function POST(req: NextRequest) {
   const db = getDb()
   const body = await req.json()
-  const { name, quantity, is_permanent = false } = body
+  const { name, quantity } = body
   const category = SHOPPING_CATEGORIES.some(c => c.id === body.category) ? body.category as string : null
 
   if (!name?.trim()) return NextResponse.json({ error: 'Navn er påkrævet' }, { status: 400 })
-
-  if (is_permanent) {
-    const result = db.prepare(`
-      INSERT INTO shopping_items (name, quantity, week_start, is_permanent, source) VALUES (?, ?, NULL, 1, 'manual')
-    `).run(name.trim(), quantity || null)
-    return NextResponse.json(db.prepare('SELECT * FROM shopping_items WHERE id = ?').get(result.lastInsertRowid), { status: 201 })
-  }
 
   // Added by hand: belongs to no week and stays until checked off.
   const { item, created } = addManualItem(db, name.trim(), quantity || null, category)
