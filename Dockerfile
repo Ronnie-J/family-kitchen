@@ -23,6 +23,9 @@ FROM base AS runner
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV DATA_DIR=/data
+# Danish local time for dates, the shopping week switch and SQLite's 'localtime' (musl needs tzdata for that)
+ENV TZ=Europe/Copenhagen
+RUN apk add --no-cache tzdata
 
 WORKDIR /app
 

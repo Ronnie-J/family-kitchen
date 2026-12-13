@@ -143,3 +143,4 @@ Prompts are hardcoded in the route files and can be tweaked directly; dynamic va
 - Production: `docker-compose.prod.yml` → port 8088, bind mount `/opt/family-kitchen/data:/data`
 - Dev: `docker-compose.dev.yml` → port 8093, local `./data-dev/`
 - Container runs as root to avoid permission issues with bind-mounted host directories
+- The image sets `TZ=Europe/Copenhagen` and installs `tzdata` (Alpine/musl needs it), so Node dates and SQLite `'localtime'` are Danish time
